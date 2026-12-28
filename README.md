@@ -1,51 +1,88 @@
 # SpellForceFix (`version.dll` Runtime Proxy)
 
-Correção em memória RAM para a IA agressiva e com spam de unidades de **SpellForce 3** (`SF3ClientFinal.exe`), sem modificar o executável original da Steam.
+A non-destructive, in-memory runtime fix for **SpellForce 3 Reforced** (`SF3ClientFinal.exe`), addressing unfair AI economy/unit spam, startup/compatibility issues (OneDrive, DirectInput, XInput controllers, Linux/Proton fonts), and verified Reforced main campaign quest/cutscene softlocks — without ever modifying the original Steam executable or `.pak` archives on disk.
 
-## O que o fix corrige (descoberto via engenharia reversa no Ghidra)
+## Features
 
-1. **`DisableFreeResources`** (`CAIFaction_TickAndFreeResources` / `RVA 0x145115e`)
-   - Desativa o gerador periódico que injetava recursos gratuitos (`FreeResMin`..`FreeResMax`) direto nos QGs dos setores da IA. A IA passa a depender da economia real.
-2. **`MaxAIEconomyPercent`** (`CLevelInstance_GetEconomySpeedMultiplier` / `RVA 0x179a940`, padrão `100`)
-   - Hook em memória que limita o multiplicador efetivo de economia/produção/coleta/velocidade de trabalhadores das facções de IA (Campanha + Skirmish, onde chegava a 140%–300%). Nunca reduz IAs fáceis (`< 100%`) e nunca afeta jogadores humanos.
-3. **`DisableSiegeSpam`** (`CAITactics_EvaluateSiegeUnitCap` / `RVA 0x1596a5d` e `CAIProduction_SelectUnitsToTrain` / `RVA 0x15d13f2`)
-   - Remove o limite dobrado (`* 2`) e o custo de prioridade reduzido pela metade (`/ 2`) para unidades de cerco/artilharia na dificuldade `Spandau` (*Circle Mage* / *Insane*).
-4. **`DisableDoubleProductionBuildings`** (`CAIBuilder_CheckProductionBuildings` / `RVA 0x15da612`)
-   - Remove a duplicação (`* 2`) de quartéis e oficinas militares por setor no `Spandau`.
-5. **`DisableSpandauAggressionCheats`** (11 pontos em `CAITactics_FormAttackWave`, `CAISquad_EvaluateDefenseThreat`, `CAITactics_UpdateAttackWaves`, `CAISquad_UpdateRegroupAndChainAttack`, `CAIBuilder_UpdateConstructionQueue`)
-   - Remove os cheats exclusivos da dificuldade 4 (*Spandau*): redução de 25% na força mínima de ataque, envio de 100% das forças, subestimação de 50% das defesas do jogador, fusão contínua de reforços em ataques ativos, pulo de reagrupamento / encadeamento instantâneo de ataques e passes extras de rush-build.
-6. **`MaxSimultaneousFronts`** (`CAITactics_AllocateSquadSlot` / `RVA 0x1597456` e `0x159745b`, padrão `4`)
-   - Limita o máximo de grupos táticos simultâneos por facção de IA (no original chegava a 12 frentes simultâneas; com `4`, a IA mantém 3 slots internos + até 4 frentes táticas = 7 slots totais).
-7. **`DisableOmniscience`** (`CAIAwareness_UpdateMapVision` / `RVA 0x1446600`)
-   - Zera o maphack (`Omniscience`) contínuo da IA em Campanha e Skirmish, mantendo a varredura estrutural inicial do mapa intacta.
-8. **`DisableInfiniteStockpile`** (`CAIEconomy_ManageWorkersAndStockpile` / `RVA 0x15a162a` e `0x15a169b`)
-   - Faz a IA respeitar limites normais de estoque dos setores (`CanStockpileInfiniteRes`).
-9. **`FixOneDriveDocuments` / `CustomDocumentsDir`** (IAT Hook em `SHGetKnownFolderPath` / `RVA 0x1e309a0`, usado em `CSystem_GetDocumentsDir`)
-   - Corrige crash imediato de ponteiro `NULL` na inicialização caso `SHGetKnownFolderPath(FOLDERID_Documents)` falhe, e redireciona automaticamente para `<PastaDoJogo>\UserData` se a pasta Documentos estiver sincronizada no OneDrive (mantendo pastas locais normais intocadas).
-10. **`FixDirectInputStartupFreeze`** (`CInput_InitDirectInput` / `RVA 0x1ba88a4`)
-    - Elimina o loop infinito em `mouse->Acquire()` quando `DIERR_INPUTLOST` (`0x8007001e`) ocorre no carregamento (overlays Steam/Discord, Alt-Tab ou Proton).
-11. **`FixXInputControllerDetection`** (`CInput_IsXInputGamepadConnected` / `RVA 0x1c0896b`)
-    - Corrige a checagem de `XINPUT_CAPABILITIES.SubType == 1` (`+0x21`) para `Type == 1` (`+0x20`), permitindo reconhecer DualSense/DS4/8BitDo/Switch Pro/Steam Input e wrappers do Proton.
-12. **`FixProtonFontRendering`** (`CDspFontRendererDX11_Render` / `RVA 0x1c265dd` e `0x1c265f8`)
-    - Troca `D2D1_TEXT_ANTIALIAS_MODE_DEFAULT` (ClearType) por `D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE (2)`, corrigindo fontes invisíveis/corrompidas no Wine/Proton.
-13. **`FixCutsceneSkipScriptCalls`** (`CCutScene_Stop` / `RVA 0x13c1e50` e `CCutScene_End` / `RVA 0x13bcb60`)
-    - Executa qualquer evento `ScriptCall` pendente da timeline ao pular ou concluir uma cutscene, evitando softlocks de spawn/portões/imortalidade ao pular cutscenes (Prólogo, *The Eye*, *Leafshade*, Final).
-14. **`FixCampaignScripts`** (`CScriptBuilder_AddSectionFromMemory` / `RVA 0x2f5320`)
-    - Aplica correções cirúrgicas em memória nos scripts AngelScript da campanha principal Reforced (`map_001`, `map_009`, `map_016`, `map_021`, `map_035`) antes da compilação, sem modificar nenhum `.pak` em disco.
+All fixes are applied dynamically in RAM when `SF3ClientFinal.exe` launches and can be toggled individually in `SpellForceFix.ini`.
 
-## Instalação / Desinstalação
+### AI Balance (Real Economy & Anti-Spam)
 
-- **Instalar / Recompilar:** execute `.\install.ps1` neste diretório.
-  - Copia `version.dll` e `SpellForceFix.ini` para `D:\SteamLibrary\steamapps\common\SpellForceThree`.
-  - O `SF3ClientFinal.exe` nunca é alterado no disco.
-  - Outros executáveis da pasta (`DataEditor.exe`, `SF3LevelEditor.exe`, `SF3LegacyLauncher.exe`) são ignorados automaticamente e funcionam em modo pass-through puro.
-- **Configurar:** edite `SpellForceFix.ini` na pasta do jogo e reinicie o jogo.
-- **Verificar:** abra `SpellForceFix.log` na pasta do jogo após iniciar o jogo pela Steam.
-- **Desinstalar:** execute `.\install.ps1 -Uninstall` ou apague `version.dll` da pasta do jogo.
+1. **`DisableFreeResources`** (`CAIFaction_TickAndFreeResources` @ `RVA 0x145115e`)
+   - Disables the periodic free-resource injection (`FreeResMin`..`FreeResMax`) directly into AI sector HQs. AI factions must rely on their own real economy (workers and sectors).
+2. **`MaxAIEconomyPercent`** (`CLevelInstance_GetEconomySpeedMultiplier` @ `RVA 0x179a940`, default `100`)
+   - Runtime detour capping the effective AI economy/production/gathering/training speed multiplier (which originally scales up to 140%–300% on higher difficulties in Campaign and Skirmish). Never nerfs Easy AI (`< 100%`) and never affects human players.
+3. **`DisableSiegeSpam`** (`CAITactics_EvaluateSiegeUnitCap` @ `RVA 0x1596a5d`, `CAIProduction_SelectUnitsToTrain` @ `RVA 0x15d13f2`)
+   - Removes the doubled (`2x`) siege/artillery unit cap and halved (`0.5x`) siege priority cost on *Circle Mage* / *Spandau* difficulty.
+4. **`DisableDoubleProductionBuildings`** (`CAIBuilder_CheckProductionBuildings` @ `RVA 0x15da612`)
+   - Removes the `2x` barracks/military production building multiplier per sector on *Circle Mage* / *Spandau*.
+5. **`DisableSpandauAggressionCheats`** (11 sites across `CAITactics_FormAttackWave`, `CAISquad_EvaluateDefenseThreat`, `CAITactics_UpdateAttackWaves`, `CAISquad_UpdateRegroupAndChainAttack`, `CAIBuilder_UpdateConstructionQueue`)
+   - Removes *Spandau*-exclusive aggression cheats: `-25%` minimum attack threshold, `100%` army commit, `50%` underestimation of player defenses, continuous mid-attack reinforcement merging, regroup skipping / instant sector chain-attacking, and extra rush-build passes.
+6. **`MaxSimultaneousFronts`** (`CAITactics_AllocateSquadSlot` @ `RVA 0x1597456` / `0x159745b`, default `4`)
+   - Caps the maximum number of simultaneous tactical attack fronts per AI faction (up to `12` in vanilla; `4` = 3 internal slots + up to 4 tactical fronts = 7 total squad slots).
+7. **`DisableOmniscience`** (`CAIAwareness_UpdateMapVision` @ `RVA 0x1446600`)
+   - Disables continuous AI maphack (`Omniscience`) in Campaign and Skirmish while keeping initial map layout discovery intact.
+8. **`DisableInfiniteStockpile`** (`CAIEconomy_ManageWorkersAndStockpile` @ `RVA 0x15a162a` / `0x15a169b`)
+   - Makes AI factions respect normal sector stockpile limits (`CanStockpileInfiniteRes`).
 
-## Licença
+### Stability, Startup, Controllers & Linux/Proton
 
-Este projeto é distribuído sob a licença **GNU General Public License v3.0 (GPL-3.0-or-later)** — veja [LICENSE](LICENSE) para detalhes.
+9. **`FixOneDriveDocuments` / `CustomDocumentsDir`** (IAT Hook on `SHGetKnownFolderPath` @ `RVA 0x1e309a0`, used in `CSystem_GetDocumentsDir`)
+   - Prevents an immediate `NULL`-pointer startup crash if `SHGetKnownFolderPath(FOLDERID_Documents)` fails, and automatically redirects saves/configs to `<GameDir>\UserData` if your Documents folder is synced inside OneDrive (local non-OneDrive Documents folders are left untouched).
+10. **`FixDirectInputStartupFreeze`** (`CInput_InitDirectInput` @ `RVA 0x1ba88a4`)
+    - Breaks the infinite busy-loop on `mouse->Acquire()` when `DIERR_INPUTLOST` (`0x8007001e`) occurs during startup (Steam/Discord overlays, Alt-Tab, or Proton).
+11. **`FixXInputControllerDetection`** (`CInput_IsXInputGamepadConnected` @ `RVA 0x1c0896b`)
+    - Checks `XINPUT_CAPABILITIES.Type == 1` (`+0x20`) instead of requiring `SubType == 1` (`+0x21`), fixing detection for DualSense, DS4, 8BitDo, Switch Pro, Steam Input, and Proton wrappers.
+12. **`FixProtonFontRendering`** (`CDspFontRendererDX11_Render` @ `RVA 0x1c265dd` / `0x1c265f8`)
+    - Switches Direct2D text antialiasing from `D2D1_TEXT_ANTIALIAS_MODE_DEFAULT` (ClearType) to `D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE` (`2`), fixing missing or garbled text under Wine/Proton.
+
+### Reforced Main Campaign Quest & Cutscene Fixes
+
+13. **`FixCutsceneSkipScriptCalls`** (`CCutScene_Stop` @ `RVA 0x13c1e50`, `CCutScene_End` @ `RVA 0x13bcb60`)
+    - Flushes any remaining timeline `ScriptCall` events (`event_time >= cur_time`) once when a cutscene is skipped or ends, preventing softlocks caused by skipped spawns, gates, or immortality flags (Prologue `LC1_BaseCutscene`, *The Eye*, *Leafshade*, Finale).
+14. **`FixCampaignScripts`** (`CScriptBuilder_AddSectionFromMemory` @ `RVA 0x2f5320`)
+    - Applies surgical in-memory AngelScript fixes before compilation (zero `.pak` modifications on disk) for verified Reforced main campaign bugs:
+      - **`map_001` (Prologue / Loyalist Camp):** Fallback spawn for `LC1_CampAttackers` in `OnCutsceneFinished_LC1_BaseCutscene` + fixed operator precedence in `OnSectorOwnerChanged_PlayerCastle`.
+      - **`map_009` (Mulandir Defense):** Bounds guards (`.length() > 0`) on all `Spawn_NE/SW/SE_BarrierMage[0]` accesses so a missing mage cannot abort faction hostility and defense waves.
+      - **`map_016` (Aonir's Blade — Return):** Fixes impossible enum check `GetTaskState(...) == Active && == Unfinished` (`IsTaskActive(...) == true && == Unfinished`), fixes wrong faction ID (`1` -> `0`) on `OnCutsceneFinished_AB2_FinishedMapIntro`, guards `AB2_FalconSupplySoldier[0]` before gate unlock / Arenor dialogue, and fixes `GetDescriptionName()` -> `FindEntityName()` on Sectors 6 & 7 `Destroyed` events.
+      - **`map_021` (The Eye — Overworld):** Bidirectional `Godstone_Castle <-> Godstone_Start` link detection + listener on both Godstones + bounds guard on `EY3_Spawn_VillageAbomination[0]`.
+      - **`map_035` (The Eye — Isamo's Lab / Andra's Chamber):** Unregisters both `OnDamaged_Lacaine` and `OnDamaged_Avatar` on `CutsceneHarbringerFightFinished` to prevent double-triggering the ending cutscene/travel.
+
+> **Note on existing saves:** SpellForce 3 embeds compiled `Level.as` bytecode inside save files the first time you enter a map. `FixCampaignScripts` takes effect on **fresh map entries** (or when loading a save from before entering that map), whereas `FixCutsceneSkipScriptCalls` and all AI/stability fixes take effect immediately on any save.
+
+## Installation
+
+### Prebuilt Release
+1. Download `SpellForceFix-v1.0.0-win64.zip` from the [Releases](https://github.com/Alexhcx/SpellForceFix/releases) page.
+2. Extract `version.dll` and `SpellForceFix.ini` into your SpellForce 3 directory (the same folder as `SF3ClientFinal.exe`, e.g. `...\steamapps\common\SpellForceThree`).
+3. Launch **SpellForce 3** normally via Steam.
+4. Check `SpellForceFix.log` in the game folder — you should see `Summary: 29 applied, 0 skipped/failed.`
+
+Other executables in the game folder (`DataEditor.exe`, `SF3LevelEditor.exe`, `SF3LegacyLauncher.exe`) are automatically ignored in pure pass-through mode.
+
+### Configuration
+Edit `SpellForceFix.ini` in the game directory and restart the game to toggle any feature or adjust `MaxAIEconomyPercent` / `MaxSimultaneousFronts` / `CustomDocumentsDir`.
+
+### Uninstallation
+Delete `version.dll` (and optionally `SpellForceFix.ini` / `SpellForceFix.log`) from your game directory, or run `.\install.ps1 -Uninstall`. `SF3ClientFinal.exe` and `.pak` archives are never modified on disk.
+
+## Building from Source
+
+Requires only **Rust (`x86_64-pc-windows-msvc`)** — no Visual Studio or Windows SDK `.lib` files required (built as `#![no_std]` using `raw-dylib` imports and Rust's bundled `rust-lld.exe`).
+
+```powershell
+.\install.ps1
+```
+
+You can also pass a custom game path:
+
+```powershell
+.\install.ps1 -GameDir "C:\Games\SpellForceThree"
+```
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0-or-later)** — see [LICENSE](LICENSE) for full details.
 
 ```text
 SpellForceFix  Copyright (C) 2026  alexhcx

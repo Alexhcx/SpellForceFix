@@ -1795,7 +1795,7 @@ unsafe fn apply_all_patches() {
         }
     }
     log.write_line("============================================================");
-    log.write_line("SpellForceFix v1.2 (version.dll runtime proxy)");
+    log.write_line("SpellForceFix v1.0.0 (version.dll runtime proxy)");
     log.write_line(if ini_loaded {
         "Config: loaded SpellForceFix.ini"
     } else {
